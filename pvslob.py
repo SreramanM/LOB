@@ -23,10 +23,45 @@ One code for both fusions. Uses all 144 features in both fusions.
     before the first val feature. Uniform for all horizons.
   * Adam with weight_decay=1e-4. CrossAttnBlock dropout is 0.0, so concat
     and crossattn differ ONLY in fusion, not in regularisation.
+  * Seed-identical shared modules: in both classes the shared modules
+    (pe, ve, de, lstm, fc) are constructed first, in that order, and the
+    fusion-specific CrossAttnBlocks only after them in the crossattn
+    class. So under the same seed the shared weights start identical;
+    only the cross-attention weights are extra.
+  * Seed-identical data order: the train loader uses its own
+    torch.Generator seeded with args.seed, so the shuffle order does
+    not depend on how much RNG the model construction consumed. The
+    two fusions therefore see the same batches in the same order.
+  * Labels: FI-2010 raw labels are 1=Up, 2=Stationary, 3=Down, so after
+    -1 the classes are 0=Up, 1=Stationary, 2=Down. Per-class names in
+    the report / plots follow that order, not Down first.
   * Test loader uses shuffle=False. p-v / p*v are interaction features
     only — no claim they model price-volume relations.
     Loss is unweighted CE; macro-F1 is the metric.
     Report the 18-run mean +/- std over seeds, not seed-42 values.
+  * NOT like-for-like vs the other three models (disclose in the paper):
+    PVSLOB: LR 5e-4, CosineAnnealingLR (same as the other codes),
+    patience 20, drop_last No, dropout 0, LSTM
+    seq 94, hidden 128. DeepLOB: LR 1e-2, cosine, patience 10, seq 82,
+    hidden 64. SAL: LR 3e-3, cosine, patience 10, dropout 0.1 before
+    FC, seq 82, hidden 64. VGLOB: LR 1e-2, cosine, patience 100,
+    drop_last Yes (train only), seq 82, hidden 64. DeepLOB and SAL
+    stop early after ~10 epochs; VGLOB and PVSLOB run all 100 epochs
+    and keep the best val epoch, which gives the second group ~100
+    chances at a lucky val F1 on one 20% slice. Two DeepLOB control
+    rows, both at LR 5e-4 / patience 100: (1) matched recipe, scheduler
+    ON (cosine, like PVSLOB) — tests the recipe; (2) no-scheduler
+    (--no-scheduler) — isolates the scheduler. If PVSLOB's gain over
+    DeepLOB disappears on row (1), the gain is recipe, not architecture.
+    Row (2) is NOT the matched control, even though it was called the
+    "PVSLOB recipe" before PVSLOB added cosine.
+  * Limitation: StreamEncoder mean-pools over the feature axis, so
+    after it the model cannot tell level 1 from level 10. DeepLOB
+    keeps level information with its (1,36) conv. This is a real
+    architectural handicap for PVSLOB's price/volume streams.
+  * Test files: CF_8 and CF_9 are single-day files (days 9 and 10),
+    not cumulative, so they do not overlap each other; Test CF_7 is
+    day 8 and is excluded from this 2-day test.
 
 One code for both fusions, across horizons and seeds:
     1) concat     — 3x StreamEncoder + concat [p, v, d, p-v, p*v]
@@ -39,9 +74,12 @@ Protocol : Train CF_7 (80%) | Val CF_7 (20%, embargo=100)
            NOT included). Non-standard vs published 3-day Setup 2;
            do NOT compare head-to-head with published 3-day numbers.
 Features : 144 (40 raw + 104 derived, all used)
-LR       : 5e-4 for BOTH fusions
-Training : Adam (wd=1e-4), no scheduler, no early stopping, 100 epochs,
-           best checkpoint by val Macro-F1.
+LR       : 5e-4 for BOTH fusions, + CosineAnnealingLR (same as the
+           other codes: T_max=100 epochs, eta_min=LR*0.01)
+Training : Adam (wd=1e-4), CosineAnnealingLR, patience 20 (early stopping,
+           no early stopping over 100 epochs), 100 epochs,
+           best checkpoint by val Macro-F1. --no-scheduler disables the
+           scheduler, restoring the previous no-scheduler setting.
 Run matrix: --fusion concat|crossattn x --k-index 0|3|4 (k=10/50/100)
             x --seed 42|1|2  =  18 runs
 """
@@ -62,12 +100,16 @@ parser.add_argument("--lr",         type=float, default=5e-4)
 parser.add_argument("--seed",       type=int,   default=42)
 parser.add_argument("--k-index",    type=int,   default=4)
 parser.add_argument("--fusion",     default="concat", choices=["concat", "crossattn"])
+parser.add_argument("--variant",    default="", help="Tag recorded in the results JSON and used by the runner in the output filename")
+parser.add_argument("--patience",   type=int,   default=20, help="Early stopping: stop after this many epochs with no val macro-F1 improvement")
+parser.add_argument("--no-scheduler", action="store_true",
+                    help="Disable CosineAnnealingLR, restoring the previous no-scheduler setting")
 args = parser.parse_args()
 
 DEVICE   = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 SEQ_SIZE = 100; K_INDEX = args.k_index; N_FEATS = 144; N_CLASSES = 3
-K_RAW    = {0: 10, 1: 20, 2: 30, 3: 50, 4: 100}[K_INDEX]
-# EMBARGO=100 (not 99): train last label at sp-1 looks to sp-1+K_RAW, which
+K_RAW    = {0: 10, 1: 20, 2: 30, 3: 50, 4: 100}  # raw events per K_INDEX
+# EMBARGO=100 (not 99): train last label at sp-1 looks to sp-1+K_RAW[K_INDEX], which
 # must stay < first val feature at sp+EMBARGO for K_RAW<=100. See header.
 EMBARGO  = SEQ_SIZE
 NORM     = "ZScore"
@@ -107,7 +149,12 @@ class LOBDataset(Dataset):
 def make_loaders(tr, vl, tests):
     nw = min(4, os.cpu_count() or 1)
     kw = dict(num_workers=nw, pin_memory=torch.cuda.is_available(), persistent_workers=(nw>0))
-    tr_dl = DataLoader(LOBDataset(tr),  args.batch_size, shuffle=True,  **kw)
+    # Train loader gets its own generator, seeded with args.seed, so the
+    # shuffle order is identical across fusions regardless of how much
+    # RNG model construction consumed (the cross-attn blocks draw extra
+    # random numbers when built). Val/test are shuffle=False, unaffected.
+    g = torch.Generator().manual_seed(args.seed)
+    tr_dl = DataLoader(LOBDataset(tr),  args.batch_size, shuffle=True, generator=g, **kw)
     vl_dl = DataLoader(LOBDataset(vl),  args.batch_size, shuffle=False, **kw)
     te_dl = DataLoader(ConcatDataset([LOBDataset(t) for t in tests]), args.batch_size, shuffle=False, **kw)
     print(f"windows: train={len(tr_dl.dataset):,} val={len(vl_dl.dataset):,} test={len(te_dl.dataset):,}")
@@ -134,7 +181,7 @@ class StreamEncoder(nn.Module):
         return self.conv(x).mean(dim=-1).permute(0, 2, 1)  # (B, T', d)
 
 class CrossAttnBlock(nn.Module):
-    """Cross-attention: query attends to key/value context (from pvslob_zscore.py).
+    """Cross-attention: query attends to key/value context.
     Dropout is 0.0 by design (fixed Dec 3): the concat fusion has no dropout,
     so any dropout here would confound the fusion ablation with regularisation.
     """
@@ -162,6 +209,8 @@ class PVSLOBConcat(nn.Module):
     """
     def __init__(self):
         super().__init__()
+        # Shared modules first, in this order — same order as PVSLOB, so
+        # under the same seed they start from identical weights.
         self.pe    = StreamEncoder(64); self.ve = StreamEncoder(64)
         self.de    = StreamEncoder(64)  # derived stream, cols 40:144
         self.lstm  = nn.LSTM(320, 128, num_layers=1, batch_first=True)
@@ -178,7 +227,7 @@ class PVSLOBConcat(nn.Module):
 
 class PVSLOB(nn.Module):
     """
-    Price-Volume separated LOB model, cross-attention fusion (from pvslob_zscore.py):
+    Price-Volume separated LOB model, cross-attention fusion:
     - StreamEncoder for price (ask/bid interleaved, first 40 cols), volume,
       and derived (cols 40:144, 104 features)
     - Bidirectional cross-attention: price-queries-volume and volume-queries-price
@@ -189,11 +238,16 @@ class PVSLOB(nn.Module):
     """
     def __init__(self):
         super().__init__()
+        # Shared modules first, in the same order as PVSLOBConcat, so
+        # under the same seed they start from identical weights.
+        # Fusion-specific CrossAttnBlocks are built AFTER them — building
+        # them first would shift the RNG stream and give the LSTM/FC
+        # different starting weights in the two fusions.
         self.pe  = StreamEncoder(64); self.ve = StreamEncoder(64)
         self.de  = StreamEncoder(64)  # derived stream, cols 40:144
-        self.p2v = CrossAttnBlock(64); self.v2p = CrossAttnBlock(64)
         self.lstm = nn.LSTM(320, 128, num_layers=1, batch_first=True)
         self.fc   = nn.Linear(128, N_CLASSES)
+        self.p2v = CrossAttnBlock(64); self.v2p = CrossAttnBlock(64)
 
     def forward(self, x):  # x: (B, T, 144)
         # Price (even indices) / volume (odd indices) from the 40 raw LOB cols
@@ -217,7 +271,7 @@ def evaluate(model, loader, criterion):
             "accuracy": float(accuracy_score(targets, preds)),
             "macro_f1": float(f1_score(targets, preds, average="macro", zero_division=0)),
             "report": classification_report(targets, preds, labels=[0,1,2],
-                target_names=["Down","Stationary","Up"], digits=4, output_dict=True, zero_division=0),
+                target_names=["Up","Stationary","Down"], digits=4, output_dict=True, zero_division=0),
             "confusion_matrix": confusion_matrix(targets, preds, labels=[0,1,2]).tolist()}
 
 def save_plots(history, test_metrics, prefix, model_name):
@@ -231,9 +285,9 @@ def save_plots(history, test_metrics, prefix, model_name):
     plt.plot(eps, [h["val_f1"] for h in history], label="Val macro-F1", color="orange")
     plt.xlabel("Epoch"); plt.ylabel("Macro F1"); plt.title("Val F1"); plt.legend(); plt.grid(True)
     plt.tight_layout(); plt.savefig(prefix + "_loss_curve.png", dpi=150); plt.close()
-    rep = test_metrics["report"]; classes = ["Down","Stationary","Up"]
+    rep = test_metrics["report"]; classes = ["Up","Stationary","Down"]
     f1s = [rep[c]["f1-score"] for c in classes]
-    plt.figure(figsize=(6,4)); bars = plt.bar(classes, f1s, color=["#e74c3c","#3498db","#2ecc71"])
+    plt.figure(figsize=(6,4)); bars = plt.bar(classes, f1s, color=["#2ecc71","#3498db","#e74c3c"])
     for b, v in zip(bars, f1s): plt.text(b.get_x()+b.get_width()/2, v+0.005, f"{v:.3f}", ha="center", fontsize=10)
     plt.ylim(0,1.05); plt.ylabel("F1"); plt.title(f"Per-class F1 ({NORM} {model_name})"); plt.grid(axis="y")
     plt.tight_layout(); plt.savefig(prefix + "_f1_bar.png", dpi=150); plt.close()
@@ -249,9 +303,14 @@ def train(model, tr_dl, vl_dl, te_dl, model_name):
     crit = nn.CrossEntropyLoss()  # unweighted; macro-F1 is the reported metric
     # Adam with L2 weight_decay=1e-4 — NOT plain Adam (see header)
     opt  = torch.optim.Adam(model.parameters(), lr=args.lr, eps=1e-8, weight_decay=1e-4)
+    # Same scheduler as DeepLOB / VGLOB / SAL: CosineAnnealingLR,
+    # T_max=epochs, eta_min=LR*0.01. --no-scheduler disables it.
+    sched = None if args.no_scheduler else torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs, eta_min=args.lr * 0.01)
 
     best_f1, best_state, best_ep, history = -1.0, None, -1, []
-    print(f"\n{'='*65}\n{model_name} | {NORM} | K_INDEX={K_INDEX} (k={K_RAW}) | fusion={args.fusion} | lr={args.lr} | N_FEATS={N_FEATS}")
+    prefix = args.out.replace(".json", "")
+    epochs_no_improve = 0
+    print(f"\n{'='*65}\n{model_name} | {NORM} | K_INDEX={K_INDEX} (k={K_RAW[K_INDEX]}) | fusion={args.fusion} | lr={args.lr} | N_FEATS={N_FEATS}")
     print(f"Params: {sum(p.numel() for p in model.parameters()):,}\n{'='*65}")
     for ep in range(1, args.epochs+1):
         t0 = datetime.now(); model.train(); tl = tc = tn = 0
@@ -260,14 +319,25 @@ def train(model, tr_dl, vl_dl, te_dl, model_name):
             opt.zero_grad(set_to_none=True); logits = model(x); loss = crit(logits, y)
             loss.backward(); nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step()
             bs = y.size(0); tl += loss.item()*bs; tn += bs; tc += (logits.argmax(1)==y).sum().item()
+        if sched is not None: sched.step()
 
         vm = evaluate(model, vl_dl, crit)
         is_best = vm["macro_f1"] > best_f1
-        if is_best: best_f1 = vm["macro_f1"]; best_ep = ep; best_state = copy.deepcopy(model.state_dict())
+        if is_best:
+            best_f1 = vm["macro_f1"]; best_ep = ep; best_state = copy.deepcopy(model.state_dict())
+            # Save best weights immediately so a later timeout cannot lose them
+            torch.save(best_state, prefix + "_best.pt")
+            epochs_no_improve = 0
+        else:
+            epochs_no_improve += 1
+        _lr = args.lr if sched is None else sched.get_last_lr()[0]
         history.append({"epoch":ep,"train_loss":tl/tn,"train_acc":tc/tn,
-                         "val_loss":vm["loss"],"val_acc":vm["accuracy"],"val_f1":vm["macro_f1"]})
+                         "val_loss":vm["loss"],"val_acc":vm["accuracy"],"val_f1":vm["macro_f1"],"lr":_lr})
         print(f"Ep {ep:03d} | loss={tl/tn:.4f} acc={tc/tn:.4f} | val_acc={vm['accuracy']:.4f} "
-              f"val_f1={vm['macro_f1']:.4f} {'*' if is_best else ''} | {datetime.now()-t0}", flush=True)
+              f"val_f1={vm['macro_f1']:.4f} lr={_lr:.2e} {'*' if is_best else ''} | {datetime.now()-t0}", flush=True)
+        if epochs_no_improve >= args.patience:
+            print(f"Early stopping at ep {ep}: no val F1 improvement for {args.patience} epochs (best ep {best_ep}, val F1={best_f1:.4f})", flush=True)
+            break
     model.load_state_dict(best_state)
     tm = evaluate(model, te_dl, crit)
     print(f"\nBEST ep={best_ep} val_f1={best_f1:.4f} | TEST acc={tm['accuracy']:.4f} F1={tm['macro_f1']:.4f}")
@@ -283,12 +353,13 @@ def main():
         model, model_name = PVSLOB().to(DEVICE), "PVSLOB"
     history, best_ep, best_f1, tm, best_state = train(model, tr_dl, vl_dl, te_dl, model_name)
     prefix = args.out.replace(".json","")
-    results = {"model":model_name,"norm":NORM,"k_index":K_INDEX,"k_raw":K_RAW,
-               "fusion":args.fusion,"n_feats":N_FEATS,
+    results = {"model":model_name,"norm":NORM,"k_index":K_INDEX,"k_raw":K_RAW[K_INDEX],
+               "fusion":args.fusion,"variant":args.variant,"n_feats":N_FEATS,"n_params":sum(p.numel() for p in model.parameters()),
                "protocol":"CF_7 train/val (embargo=100), Test CF_8+CF_9 (2-day, days 9-10; day 8 excluded)",
                "note":"PVSLOB-CNN, 144 features: 40 raw (price/volume ask/bid interleaved) + 104 derived via a third StreamEncoder, identical in both fusions.",
                "hyperparams":{"epochs":args.epochs,"batch_size":args.batch_size,
-                              "lr":args.lr,"seq_size":SEQ_SIZE,"seed":args.seed,"embargo":EMBARGO},
+                              "lr":args.lr,"seq_size":SEQ_SIZE,"seed":args.seed,"embargo":EMBARGO,
+                              "scheduler":"none" if args.no_scheduler else "CosineAnnealingLR","patience":args.patience,"early_stopping":args.patience < args.epochs},
                "best_epoch":best_ep,"best_val_f1":best_f1,"test":tm,"history":history}
     with open(args.out,"w") as f: json.dump(results, f, indent=2)
     torch.save(best_state, prefix + "_best.pt")

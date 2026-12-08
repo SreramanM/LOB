@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# run_pvslob_v1v2.sh — V2 + V1 only (V3 already complete, 9/9).
+# Same as run_pvslob_all_fixed.sh plus a --skip-v3 flag.
+# Launch: tmux new -s pvslob-v1v2 -d 'GPU=6 bash run_pvslob_v1v2.sh --skip-v3'
+# Source: pvslob.zip uploaded Dec 5, 2026 (pvslob_v1_concat.py,
+# pvslob_v2_crossattn.py, pvslob_v3_bin_transformer.py).
+# Copy this file next to the three .py files on the box, then launch with:
+#   tmux new -s pvslob-all -d 'GPU=3 bash run_pvslob_all_fixed.sh'
+# GPU is overridable at launch: 'GPU=6 bash run_pvslob_all_fixed.sh'.
+# Do NOT use GPU 0 — another user's job runs there.
+#
+# Fixes vs run_pvslob_all.sh in the zip:
+#   1. DATA is the absolute path (/var/tmp/ilu762105/BenchmarkDatasets.zip),
+#      with an existence check. The zip's relative "BenchmarkDatasets.zip"
+#      fails with FileNotFoundError unless run from that folder (same bug
+#      as pvslob-a).
+#   2. CUDA_VISIBLE_DEVICES is set from $GPU (default 3). The zip's
+#      runner sets no GPU, so it would land on GPU 0.
+#   3. Skip-if-done: finished JSONs are skipped, so a re-run resumes
+#      instead of redoing all 27 runs.
+#   4. Launch inside tmux so it survives the laptop closing.
+# Unchanged: V3 first, then V2, then V1; k_index 0/3/4 (k=10/50/100)
+# x seeds 42/1/2 = 27 runs; ZScore; epochs 100; batch 256;
+# LR 1e-4 (V3) / 5e-4 (V1, V2); patience 20; no scheduler anywhere
+# (user decision Dec 5 — do not add one).
+#
+# FUTURE RUNS ONLY — do not launch while the current Final4 runs are
+# still going. All three variants already use the 3-day test
+# (TEST_FS=[7,8,9], paper Setup 2) with correct labels.
+# Expected total: 27 runs. V3 (Transformer+EMA) is the slowest per run.
+
+set -e
+cd "$(dirname "$0")"
+source /var/tmp/ilu762105/.env/bin/activate
+
+GPU=${GPU:-3}
+export CUDA_VISIBLE_DEVICES=$GPU
+
+DATA=/var/tmp/ilu762105/BenchmarkDatasets.zip
+if [ ! -f "$DATA" ]; then echo "ERROR: data not found at $DATA"; exit 1; fi
+for f in pvslob_v1_concat.py pvslob_v2_crossattn.py pvslob_v3_bin_transformer.py; do
+  if [ ! -f "$f" ]; then echo "ERROR: $f not in this folder"; exit 1; fi
+done
+
+NORM="Zscore"
+K_INDICES=(0 3 4)   # k=10, k=50, k=100
+SEEDS=(42 1 2)
+
+V3_ONLY=0
+SKIP_V3=0
+for arg in "$@"; do
+  case $arg in
+    --v3-only) V3_ONLY=1 ;;
+    --skip-v3) SKIP_V3=1 ;;
+  esac
+done
+
+kname() { case $1 in 0) echo k10;; 3) echo k50;; 4) echo k100;; esac; }
+
+run_one() { # $1=script $2=variant-prefix $3=kidx $4=seed $5...=extra python args
+  local script=$1 prefix=$2 kidx=$3 seed=$4; shift 4
+  local out="${prefix}_zscore_$(kname $kidx)_s${seed}_results.json"
+  if [ -f "$out" ]; then echo "skip $out (already done)"; return; fi
+  echo "--- $prefix | k_index=$kidx | seed=$seed ---"
+  python3 "$script" --data "$DATA" --norm "$NORM" \
+    --k-index "$kidx" --seed "$seed" "$@"
+}
+
+if [ $SKIP_V3 -eq 0 ]; then
+echo "============================================================"
+echo " V3: BiN + CrossAttnFusion + Transformer + EMA  (BEST)"
+echo "============================================================"
+for kidx in "${K_INDICES[@]}"; do
+  for seed in "${SEEDS[@]}"; do
+    run_one pvslob_v3_bin_transformer.py pvslob_v3 "$kidx" "$seed" \
+      --epochs 100 --batch-size 256 --lr 1e-4 --patience 20
+  done
+done
+fi
+
+if [ $V3_ONLY -eq 0 ]; then
+  echo "============================================================"
+  echo " V2: CNN StreamEncoder + CrossAttentionFusion + LSTM"
+  echo "============================================================"
+  for kidx in "${K_INDICES[@]}"; do
+    for seed in "${SEEDS[@]}"; do
+      run_one pvslob_v2_crossattn.py pvslob_v2_crossattn "$kidx" "$seed" \
+        --epochs 100 --batch-size 256 --lr 5e-4 --patience 20
+    done
+  done
+
+  echo "============================================================"
+  echo " V1: CNN StreamEncoder + Concat + LSTM  (baseline)"
+  echo "============================================================"
+  for kidx in "${K_INDICES[@]}"; do
+    for seed in "${SEEDS[@]}"; do
+      run_one pvslob_v1_concat.py pvslob_v1_concat "$kidx" "$seed" \
+        --epochs 100 --batch-size 256 --lr 5e-4 --patience 20
+    done
+  done
+fi
+
+echo "Done."
+echo "V3:   $(ls pvslob_v3_zscore_k*_s*_results.json 2>/dev/null | wc -l)/9"
+echo "V2:   $(ls pvslob_v2_crossattn_zscore_k*_s*_results.json 2>/dev/null | wc -l)/9"
+echo "V1:   $(ls pvslob_v1_concat_zscore_k*_s*_results.json 2>/dev/null | wc -l)/9"

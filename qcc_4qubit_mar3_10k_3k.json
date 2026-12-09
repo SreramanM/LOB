@@ -1,0 +1,172 @@
+{
+  "model": "4-qubit QCC experiments (Four_QuantumEmbedding2 + QCNN_four SU4)",
+  "data": "AAPL 20250303, 1-second, 9 pickle Series files",
+  "n_samples_day": 21600,
+  "split": "train first 10000, test last 3000 (out-of-sample, same day)",
+  "features": "8 base features as in raw8_baseline.py (see header)",
+  "label": "Class >= 4 -> 1 (up), else 0 (down/flat)",
+  "hyperparams": {
+    "steps": 200,
+    "batch_size": 64,
+    "n_train_supcon": 2000,
+    "spsa_lr": 0.05,
+    "spsa_eps": 0.1,
+    "temp": 0.07,
+    "seed": 42,
+    "n_params": 30
+  },
+  "majority_baseline": {
+    "class": 0,
+    "test_acc": 0.499
+  },
+  "xgboost_raw8": {
+    "acc_mean": 0.5924444444444444,
+    "acc_std": 0.002643417167415612,
+    "macro_f1_mean": 0.587183711309954,
+    "macro_f1_std": 0.0025913781957244654,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "xgb_kw": {
+    "n_estimators": 700,
+    "max_depth": 4,
+    "learning_rate": 0.03,
+    "subsample": 0.9,
+    "colsample_bytree": 0.8,
+    "min_child_weight": 3,
+    "gamma": 0.1,
+    "reg_alpha": 0.1,
+    "reg_lambda": 1.5,
+    "eval_metric": "logloss",
+    "verbosity": 0
+  },
+  "quantum_untrained": {
+    "acc": 0.519,
+    "macro_f1": 0.5118530403639688,
+    "n_train_probe": 10000,
+    "n_test_probe": 3000
+  },
+  "quantum_supcon": {
+    "acc": 0.5046666666666667,
+    "macro_f1": 0.5045398288628555,
+    "n_train_probe": 10000,
+    "n_test_probe": 3000
+  },
+  "xgboost_q4_untrained": {
+    "acc_mean": 0.5057777777777778,
+    "acc_std": 0.0005665577237325201,
+    "macro_f1_mean": 0.5055050288450783,
+    "macro_f1_std": 0.0005370723176049848,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "xgboost_q4_supcon": {
+    "acc_mean": 0.503,
+    "acc_std": 0.0032659863237109073,
+    "macro_f1_mean": 0.5029915579645631,
+    "macro_f1_std": 0.003264956838992155,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "xgboost_raw8_q4_untrained": {
+    "acc_mean": 0.5802222222222222,
+    "acc_std": 0.0017284832429004685,
+    "macro_f1_mean": 0.5766558904439755,
+    "macro_f1_std": 0.0017690712954713283,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "xgboost_raw8_q4_supcon": {
+    "acc_mean": 0.5917777777777777,
+    "acc_std": 0.004669311419877922,
+    "macro_f1_mean": 0.5876909686815139,
+    "macro_f1_std": 0.004734787606772644,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "mlp_raw8": {
+    "acc": 0.5756666666666667,
+    "macro_f1": 0.5734348303026804
+  },
+  "mlp_q4_untrained": {
+    "acc": 0.5153333333333333,
+    "macro_f1": 0.515302312681345
+  },
+  "mlp_q4_supcon": {
+    "acc": 0.49533333333333335,
+    "macro_f1": 0.49504247780054644
+  },
+  "lstm_raw8": {
+    "acc": 0.5900704461590071,
+    "macro_f1": 0.5811515423008218,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  },
+  "lstm_q4_untrained": {
+    "acc": 0.5109023817510903,
+    "macro_f1": 0.5108996848186289,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  },
+  "lstm_q4_supcon": {
+    "acc": 0.509560550150956,
+    "macro_f1": 0.5048420301578789,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  },
+  "tcn_raw8": {
+    "acc": 0.5870513250587052,
+    "macro_f1": 0.5780244737252143,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  },
+  "tcn_q4_untrained": {
+    "acc": 0.5132505870513251,
+    "macro_f1": 0.5126108530803926,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  },
+  "tcn_q4_supcon": {
+    "acc": 0.5172760818517276,
+    "macro_f1": 0.5131022787830222,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  }
+}

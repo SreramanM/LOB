@@ -1,0 +1,153 @@
+{
+  "model": "NQE (classical pre-network, fidelity loss) + Four_QuantumEmbedding2 + QCNN_four SU4 readout (untrained params0, as in qcc_4qubit_mar3.py)",
+  "data": "AAPL 20250303, 1-second, 9 pickle Series files",
+  "n_samples_day": 21600,
+  "split": "train first 10000, test last 3000 (out-of-sample, same day)",
+  "features": "8 base features as in raw8_baseline.py (see header)",
+  "label": "Class >= 4 -> 1 (up), else 0 (down/flat)",
+  "hyperparams": {
+    "nqe_steps": 300,
+    "nqe_lr": 0.001,
+    "n_train_nqe": 10000,
+    "nqe_hidden": 64,
+    "batch_size": 64,
+    "seed": 42,
+    "n_params_readout": 30
+  },
+  "reference_previous_run": {
+    "source": "qcc_4qubit_mar3_10k_3k.json (uploaded by the user, Dec 9 2026)",
+    "majority_test_acc": 0.499,
+    "xgboost_raw8": {
+      "acc_mean": 0.5924,
+      "macro_f1_mean": 0.5872
+    },
+    "probe_untrained": {
+      "acc": 0.519,
+      "macro_f1": 0.5119
+    },
+    "probe_supcon": {
+      "acc": 0.5047,
+      "macro_f1": 0.5045
+    },
+    "xgboost_raw8_q4_supcon": {
+      "acc_mean": 0.5918,
+      "macro_f1_mean": 0.5877
+    },
+    "mlp_q4_supcon": {
+      "acc": 0.4953,
+      "macro_f1": 0.495
+    },
+    "lstm_q4_supcon": {
+      "acc": 0.5096,
+      "macro_f1": 0.5048
+    },
+    "tcn_q4_supcon": {
+      "acc": 0.5173,
+      "macro_f1": 0.5131
+    }
+  },
+  "majority_baseline": {
+    "class": 0,
+    "test_acc": 0.499
+  },
+  "xgboost_raw8": {
+    "acc_mean": 0.5924444444444444,
+    "acc_std": 0.002643417167415612,
+    "macro_f1_mean": 0.587183711309954,
+    "macro_f1_std": 0.0025913781957244654,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "xgb_kw": {
+    "n_estimators": 700,
+    "max_depth": 4,
+    "learning_rate": 0.03,
+    "subsample": 0.9,
+    "colsample_bytree": 0.8,
+    "min_child_weight": 3,
+    "gamma": 0.1,
+    "reg_alpha": 0.1,
+    "reg_lambda": 1.5,
+    "eval_metric": "logloss",
+    "verbosity": 0
+  },
+  "quantum_untrained": {
+    "acc": 0.519,
+    "macro_f1": 0.5118530403639688,
+    "n_train_probe": 10000,
+    "n_test_probe": 3000
+  },
+  "diagnostic_before_nqe": {
+    "n": 3000,
+    "pos_rate": 0.49966666666666665,
+    "trace_distance": 0.03581295160284054,
+    "risk_lower_bound": 0.46418704839715946,
+    "mean_fidelity_within_class": 0.07396892002839538,
+    "mean_fidelity_between_class": 0.07363659668756614
+  },
+  "diagnostic_after_nqe": {
+    "n": 3000,
+    "pos_rate": 0.49966666666666665,
+    "trace_distance": 0.038603511007424623,
+    "risk_lower_bound": 0.46139648899257535,
+    "mean_fidelity_within_class": 0.4442337291751608,
+    "mean_fidelity_between_class": 0.4414890816101491
+  },
+  "quantum_nqe": {
+    "acc": 0.5216666666666666,
+    "macro_f1": 0.5216513063586152,
+    "n_train_probe": 10000,
+    "n_test_probe": 3000
+  },
+  "xgboost_q4_nqe": {
+    "acc_mean": 0.5143333333333333,
+    "acc_std": 0.0011863420280034836,
+    "macro_f1_mean": 0.5141733684130386,
+    "macro_f1_std": 0.0011947070809382246,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "xgboost_raw8_q4_nqe": {
+    "acc_mean": 0.5871111111111111,
+    "acc_std": 0.002439388711122231,
+    "macro_f1_mean": 0.5829583376391437,
+    "macro_f1_std": 0.0024273520732405857,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "n_train": 10000,
+    "n_test": 3000
+  },
+  "mlp_q4_nqe": {
+    "acc": 0.506,
+    "macro_f1": 0.502203248868369
+  },
+  "lstm_q4_nqe": {
+    "acc": 0.5296880241529688,
+    "macro_f1": 0.5255318714154024,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  },
+  "tcn_q4_nqe": {
+    "acc": 0.5313653136531366,
+    "macro_f1": 0.5310763510618592,
+    "seq_len": 20,
+    "epochs": 20,
+    "n_train_seq": 9981,
+    "n_test_seq": 2981
+  }
+}
